@@ -361,8 +361,12 @@ class BillingMcpAndManifestsTests(unittest.TestCase):
         self.assertIn("ENRICHMENT_REPORT.md", actor.kv_store)
 
     def test_publish_dry_run_passes(self) -> None:
+        from pathlib import Path
+
+        proj_root = Path(__file__).resolve().parents[1]
         proc = subprocess.run(
-            [sys.executable, "scripts/publish_apify_ppe.py", "--dry-run"],
+            [sys.executable, str(proj_root / "scripts" / "publish_apify_ppe.py"), "--dry-run"],
+            cwd=str(proj_root),
             capture_output=True,
             text=True,
             encoding="utf-8",
