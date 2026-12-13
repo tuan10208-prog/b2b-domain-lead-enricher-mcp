@@ -1,0 +1,3 @@
+# Opt-out domain list (one domain per line; comments start with #).
+# Any domain listed here (or its subdomains for non-shared public suffixes) returns
+# status="opted_out" with $0.00 charged before any DNS or HTTP network call.

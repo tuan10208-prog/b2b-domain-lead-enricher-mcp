@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "b2b-domain-lead-enricher-mcp"
+version = "1.0.0"
+description = "Pure-HTTP B2B domain contact, GDPR-safe role email, DNS-over-HTTPS (MX/SPF/DMARC) & 150+ tech stack enricher with JSON-RPC stdio and Apify Standby MCP."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "AURELIA Labs"}]
+keywords = ["mcp", "mcp-server", "osint", "b2b", "domain-intelligence", "tech-stack", "dns", "apify"]
+dependencies = [
+    "certifi>=2024.0.0",
+]
+
+[project.urls]
+Homepage = "https://apify.com/aurelia-labs/b2b-domain-lead-enricher-mcp"
+Repository = "https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp"
+
+[project.scripts]
+b2b-domain-lead-enricher-mcp = "src.mcp_server:main"
+b2b-domain-lead-enricher = "src.main:run_local_cli"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]

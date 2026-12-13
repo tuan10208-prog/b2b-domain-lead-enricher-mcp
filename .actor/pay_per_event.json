@@ -1,0 +1,16 @@
+{
+  "apify-actor-start": {
+    "eventTitle": "Actor start",
+    "eventDescription": "Platform-managed synthetic startup fee charged once per batch Actor run (never manually charged in code).",
+    "eventPriceUsd": 0.00005,
+    "isPrimaryEvent": false,
+    "isOneTimeEvent": true
+  },
+  "domain_enriched": {
+    "eventTitle": "Domain enriched",
+    "eventDescription": "Per domain successfully enriched from >= 1 valid HTML page or RFC 9116 security.txt alongside Plane 2 DoH verification. WAF-blocked partial_dns_only, ssrf_blocked, opted_out, invalid_domain, and dns_not_found statuses incur $0.00.",
+    "eventPriceUsd": 0.003,
+    "isPrimaryEvent": true,
+    "isOneTimeEvent": false
+  }
+}

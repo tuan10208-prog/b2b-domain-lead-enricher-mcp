@@ -1,0 +1,25 @@
+{
+  "actorSpecification": 1,
+  "name": "b2b-domain-lead-enricher-mcp",
+  "title": "Website Contact, Email & Tech Stack Scraper (B2B MCP)",
+  "description": "Enrich B2B domains via pure HTTP (256MB RAM) + DNS-over-HTTPS (MX/SPF/DMARC). Extracts GDPR-safe role emails, Cloudflare-protected emails, JSON-LD contacts, phones, social links, 150+ tech stack fingerprints & ATS/Shopify/llms.txt buying signals. Free MIT stdio MCP & Apify Standby.",
+  "seoTitle": "Website Contact, Email & Tech Stack Scraper (B2B MCP)",
+  "seoDescription": "Pure-HTTP B2B domain enricher & MCP: GDPR-safe role emails, MX/SPF/DMARC DNS verification, 150+ tech stack fingerprints, ATS & buying signals.",
+  "categories": [
+    "LEAD_GENERATION",
+    "DEVELOPER_TOOLS",
+    "MCP_SERVERS"
+  ],
+  "version": "1.0",
+  "buildTag": "latest",
+  "usesStandbyMode": true,
+  "webServerMcpPath": "/mcp",
+  "defaultRunOptions": {
+    "build": "latest",
+    "timeoutSecs": 600,
+    "memoryMbytes": 256
+  },
+  "input": "./input_schema.json",
+  "output": "./output_schema.json",
+  "dockerfile": "../Dockerfile"
+}

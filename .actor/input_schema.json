@@ -1,0 +1,25 @@
+{
+  "title": "Website Contact, Email & Tech Stack Scraper (B2B MCP) Input",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "domains": {
+      "title": "B2B Domains or Website URLs",
+      "type": "array",
+      "description": "List of public B2B company domains or URLs to enrich (1 to 1,000 in batch mode; 1 to 5 per Standby MCP call).",
+      "editor": "stringList",
+      "prefill": [
+        "linear.app",
+        "posthog.com",
+        "fly.io"
+      ],
+      "maxItems": 1000
+    },
+    "includePersonalEmails": {
+      "title": "Include Verbatim Public Personal Emails (GDPR Opt-In)",
+      "type": "boolean",
+      "description": "GDPR Art. 6/14 safeguard: defaults to false (exports only roleEmails + redactedPersonalEmailCount). When true, also returns verbatim publicly published emails found on crawled pages (never guesses or constructs emails).",
+      "default": false
+    }
+  }
+}

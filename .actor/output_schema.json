@@ -1,0 +1,25 @@
+{
+  "actorOutputSchemaVersion": 1,
+  "title": "Website Contact, Email & Tech Stack Scraper (B2B MCP) Output",
+  "description": "Normalized B2B domain enrichment records with role emails, DNS MX/SPF/DMARC authority signals, tech stack fingerprints, and cross-ecosystem buying signals.",
+  "properties": {
+    "results": {
+      "type": "string",
+      "title": "Enriched B2B Domains Dataset",
+      "description": "Default dataset containing per-domain contact, DNS authority, tech stack, and buying signal records.",
+      "template": "{{links.apiDefaultDatasetUrl}}/items"
+    },
+    "runDiagnosticsJson": {
+      "type": "string",
+      "title": "Run Diagnostics JSON",
+      "description": "Per-domain enrichment status (enriched, partial_dns_only, ssrf_blocked, opted_out, invalid_domain, dns_not_found, charge_limit_reached), charge flags, and timing metrics.",
+      "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/RUN_DIAGNOSTICS.json"
+    },
+    "enrichmentReport": {
+      "type": "string",
+      "title": "Enrichment Summary Report (Markdown)",
+      "description": "Markdown summary of enriched domains, DNS email providers, detected tech stack counts, and zero-charge diagnostics.",
+      "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/ENRICHMENT_REPORT.md"
+    }
+  }
+}

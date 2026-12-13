@@ -1,0 +1,8 @@
+{
+  "domains": [
+    "linear.app",
+    "posthog.com",
+    "fly.io"
+  ],
+  "includePersonalEmails": false
+}
