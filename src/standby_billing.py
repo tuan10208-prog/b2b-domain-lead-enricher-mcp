@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal
 import inspect
+import math
 import os
 import threading
 from typing import Any
@@ -42,6 +43,18 @@ def _supports_kwarg(fn: Callable[..., Any], kwarg_name: str) -> bool:
     return False
 
 
+def _parse_valid_charge_count(raw_count: Any) -> int | None:
+    if isinstance(raw_count, bool):
+        return None
+    if isinstance(raw_count, int):
+        return max(0, raw_count)
+    if isinstance(raw_count, float) and math.isfinite(raw_count):
+        return max(0, int(raw_count))
+    if isinstance(raw_count, Decimal) and raw_count.is_finite():
+        return max(0, int(raw_count))
+    return None
+
+
 def _read_charge_result(charge_res: Any) -> tuple[int, bool]:
     if charge_res is None:
         return 0, False
@@ -51,11 +64,8 @@ def _read_charge_result(charge_res: Any) -> tuple[int, bool]:
     else:
         raw_count = getattr(charge_res, "charged_count", 0)
         raw_limit = getattr(charge_res, "event_charge_limit_reached", False)
-    try:
-        count = max(0, int(raw_count))
-    except (TypeError, ValueError):
-        count = 0
-    return count, bool(raw_limit)
+    parsed = _parse_valid_charge_count(raw_count)
+    return (parsed if parsed is not None else 0), (raw_limit is True)
 
 
 class StandbyBilling:
@@ -70,13 +80,35 @@ class StandbyBilling:
         configured_events: set[str],
         event_prices: Mapping[str, Decimal],
         max_total_charge_usd: Decimal | None,
+        tier_priced_events: Iterable[str] = (),
         timeout: float = CHARGE_TIMEOUT_SECS,
         tenancy_getter: Callable[[], str] | None = None,
     ) -> None:
         self._actor = actor_obj
         self._loop = loop
         self.required = required
-        self._configured = set(configured_events)
+        self._tier_priced: set[str] = set()
+        if tier_priced_events is not None and not isinstance(tier_priced_events, (str, bytes)):
+            try:
+                self._tier_priced.update(
+                    ev for ev in tier_priced_events if isinstance(ev, str) and ev
+                )
+            except TypeError:
+                pass
+        if not self._tier_priced:
+            try:
+                cm = self._get_charging_manager()
+            except Exception:  # noqa: BLE001
+                cm = None
+            raw_tier = getattr(cm, "_tier_priced_events", None) or set()
+            if not isinstance(raw_tier, (str, bytes)):
+                try:
+                    self._tier_priced.update(
+                        ev for ev in raw_tier if isinstance(ev, str) and ev
+                    )
+                except TypeError:
+                    pass
+        self._configured = set(configured_events) | self._tier_priced
         self._prices = dict(event_prices)
         self._max_total = max_total_charge_usd
         self._timeout = timeout
@@ -124,9 +156,11 @@ class StandbyBilling:
         return self.required and ((not self._configured) or event_name in self._configured)
 
     def is_ready(self) -> bool:
-        """True iff PPE charging is configured and Standby billable events have valid prices."""
+        """True iff PPE charging is configured and Standby billable events have valid prices or MT tier pricing."""
         return self.required and all(
-            ev in self._prices and self._prices[ev].is_finite() and self._prices[ev] >= 0 for ev in BILLABLE_EVENTS
+            (ev in self._prices and self._prices[ev].is_finite() and self._prices[ev] >= 0)
+            or (self.is_multi_tenant and ev in self._tier_priced)
+            for ev in BILLABLE_EVENTS
         )
 
     def session(self, request_id: str) -> "BillingSession":
@@ -137,7 +171,7 @@ class StandbyBilling:
         price = self._prices.get(event_name)
         if cm is not None:
             reached = getattr(cm, "is_event_charge_limit_reached", None)
-            if callable(reached) and reached(event_name):
+            if callable(reached) and reached(event_name) is True:
                 return 0
             get_cm_max = getattr(cm, "get_max_total_charge_usd", None)
             get_cm_spent = getattr(cm, "calculate_total_charged_amount", None)
@@ -250,8 +284,17 @@ class StandbyBilling:
                 ) from call_exc
             raise call_exc
 
-        if is_mt and (res is None or (not isinstance(res, Mapping) and not hasattr(res, "charged_count"))):
-            raise BillingError("billing_failed", f"charge({event_name}) returned unreadable result in multi-tenant mode")
+        if is_mt:
+            mt_raw_count = (
+                res.get("charged_count")
+                if isinstance(res, Mapping)
+                else getattr(res, "charged_count", None)
+            )
+            if res is None or _parse_valid_charge_count(mt_raw_count) is None:
+                raise BillingError(
+                    "billing_failed",
+                    f"charge({event_name}) returned unreadable result in multi-tenant mode",
+                )
 
         charged, _limit = _read_charge_result(res)
         charged = min(charged, allowed)

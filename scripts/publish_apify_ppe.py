@@ -10,6 +10,8 @@ import fnmatch
 import json
 import os
 from pathlib import Path
+import re
+import struct
 import sys
 import tomllib
 from typing import Any
@@ -30,6 +32,11 @@ EXPECTED_SERVER_NAME = "io.github.tuan10208-prog/b2b-domain-lead-enricher-mcp"
 EXPECTED_ICON_URL = (
     "https://raw.githubusercontent.com/tuan10208-prog/b2b-domain-lead-enricher-mcp/main/assets/icon.png"
 )
+EXPECTED_UVX_CMD = (
+    "uvx --from git+https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp b2b-domain-lead-enricher-mcp"
+)
+EXPECTED_TIERS: tuple[str, ...] = ("FREE", "BRONZE", "SILVER", "GOLD")
+_SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 
 _IGNORED_DIR_NAMES = frozenset(
     {
@@ -41,6 +48,8 @@ _IGNORED_DIR_NAMES = frozenset(
         "storage",
         "apify_storage",
         "evidence",
+        "dist",
+        "build",
     }
 )
 _IGNORED_FILE_NAMES = frozenset(
@@ -98,6 +107,7 @@ def validate_publish_bundle(root: Path) -> list[str]:
         root / "glama.json",
         root / "pyproject.toml",
         root / ".gitignore",
+        root / "scripts" / "build_mcpb.py",
         root / "templates" / "github-workflows" / "publish-mcp.yml",
     )
     for req in required_paths:
@@ -119,6 +129,11 @@ def validate_publish_bundle(root: Path) -> list[str]:
         errors.append("actor.json webServerMcpPath must be '/mcp'")
     if actor_cfg.get("output") != "./output_schema.json":
         errors.append("actor.json output must be './output_schema.json'")
+    pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    proj_version = str((pyproject.get("project") or {}).get("version") or "")
+    expected_actor_ver = ".".join(proj_version.split(".")[:2]) if "." in proj_version else proj_version
+    if str(actor_cfg.get("version") or "") != expected_actor_ver:
+        errors.append(f"actor.json version must be {expected_actor_ver!r}, got {actor_cfg.get('version')!r}")
     run_opts = actor_cfg.get("defaultRunOptions") or {}
     if run_opts.get("memoryMbytes") != 256:
         errors.append(f"actor.json memoryMbytes must be 256, got {run_opts.get('memoryMbytes')!r}")
@@ -148,14 +163,38 @@ def validate_publish_bundle(root: Path) -> list[str]:
     ppe_cfg = _load_json(root / ".actor" / "pay_per_event.json")
     if "apify-default-dataset-item" in ppe_cfg:
         errors.append("pay_per_event.json must NOT include apify-default-dataset-item")
-    if (ppe_cfg.get("apify-actor-start") or {}).get("isOneTimeEvent") is not True:
-        errors.append("pay_per_event.json missing default apify-actor-start")
+    if (ppe_cfg.get("apify-actor-start") or {}).get("isOneTimeEvent") is not True or (
+        ppe_cfg.get("apify-actor-start") or {}
+    ).get("eventPriceUsd") != 0.00005:
+        errors.append("pay_per_event.json missing default apify-actor-start at $0.00005")
     de = ppe_cfg.get("domain_enriched") or {}
-    if de.get("eventPriceUsd") != 0.003 or de.get("isPrimaryEvent") is not True:
-        errors.append("domain_enriched must be $0.003 with isPrimaryEvent=true")
+    if de.get("isPrimaryEvent") is not True:
+        errors.append("domain_enriched must have isPrimaryEvent=true")
+    if "eventPriceUsd" in de:
+        errors.append("domain_enriched must use eventTieredPricingUsd without eventPriceUsd")
+    tiered = de.get("eventTieredPricingUsd")
+    if not isinstance(tiered, dict) or set(tiered.keys()) != set(EXPECTED_TIERS):
+        errors.append(f"domain_enriched.eventTieredPricingUsd must define exact tiers {EXPECTED_TIERS!r}")
+    else:
+        tier_prices: list[float] = []
+        for tier in EXPECTED_TIERS:
+            entry = tiered.get(tier)
+            val = entry.get("tieredEventPriceUsd") if isinstance(entry, dict) else None
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                errors.append(f"domain_enriched.eventTieredPricingUsd.{tier}.tieredEventPriceUsd must be numeric")
+                tier_prices = []
+                break
+            tier_prices.append(float(val))
+        if tier_prices:
+            if tier_prices[0] != 0.003:
+                errors.append(f"domain_enriched FREE tier must be 0.003, got {tier_prices[0]!r}")
+            if not (tier_prices[0] >= tier_prices[1] >= tier_prices[2] >= tier_prices[3] > 0 and tier_prices[0] > tier_prices[3]):
+                errors.append(f"domain_enriched tiered prices must be monotonically decreasing > 0, got {tier_prices!r}")
     custom_events = [k for k in ppe_cfg if not k.startswith("apify-")]
-    if custom_events != ["domain_enriched"]:
-        errors.append(f"pay_per_event.json must have exactly one primary custom event ['domain_enriched'], got {custom_events!r}")
+    if custom_events != ["domain_enriched"] or len(ppe_cfg) != 2:
+        errors.append(
+            f"pay_per_event.json must keep 2 events with ['domain_enriched'] custom primary, got {list(ppe_cfg.keys())!r}"
+        )
 
     manual_start = _finds_manual_apify_start_charge(root / "src")
     if manual_start:
@@ -163,11 +202,14 @@ def validate_publish_bundle(root: Path) -> list[str]:
 
     if "apify>=4.3.0,<5" not in (root / "requirements.txt").read_text(encoding="utf-8"):
         errors.append("requirements.txt must pin 'apify>=4.3.0,<5'")
-    if not (root / "assets" / "icon.png").read_bytes().startswith(b"\x89PNG"):
+    icon_bytes = (root / "assets" / "icon.png").read_bytes()
+    if len(icon_bytes) < 24 or not icon_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
         errors.append("assets/icon.png must be a valid PNG image")
+    elif struct.unpack(">II", icon_bytes[16:24]) != (512, 512):
+        errors.append(f"assets/icon.png must be 512x512, got {struct.unpack('>II', icon_bytes[16:24])!r}")
 
     gitignore_txt = (root / ".gitignore").read_text(encoding="utf-8")
-    for gi_req in ("WAR_ROOM_SPEC*.md", "CURRENT_AUTONOMOUS_TASK_SPEC.md"):
+    for gi_req in ("WAR_ROOM_SPEC*.md", "CURRENT_AUTONOMOUS_TASK_SPEC.md", "dist/", "*.mcpb", "build/", "*.egg-info/"):
         if gi_req not in gitignore_txt:
             errors.append(f".gitignore must exclude {gi_req}")
 
@@ -176,19 +218,62 @@ def validate_publish_bundle(root: Path) -> list[str]:
         errors.append("README.md must use absolute GitHub URLs")
     if EXPECTED_ICON_URL not in readme_text:
         errors.append("README.md must reference absolute raw assets/icon.png URL")
+    if EXPECTED_UVX_CMD not in readme_text:
+        errors.append("README.md must include 1-line uvx quick-start command")
+    if "Open Benchmark" not in readme_text:
+        errors.append("README.md must include Open Benchmark section")
     try:
         readme_text.encode("ascii")
     except UnicodeEncodeError as exc:
         errors.append(f"README.md must be pure clean ASCII English (unexpected non-ASCII at pos {exc.start})")
 
     server_cfg = _load_json(root / "server.json")
-    pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     if server_cfg.get("name") != EXPECTED_SERVER_NAME:
         errors.append(f"server.json name must be {EXPECTED_SERVER_NAME!r}")
-    if server_cfg.get("version") != (pyproject.get("project") or {}).get("version"):
+    if server_cfg.get("version") != proj_version:
         errors.append("server.json version must match pyproject.toml")
-    if "packages" in server_cfg:
-        errors.append("server.json must expose remotes only (no packages field)")
+
+    icons = server_cfg.get("icons") or []
+    if not any(
+        isinstance(ic, dict)
+        and ic.get("src") == EXPECTED_ICON_URL
+        and ic.get("mimeType") == "image/png"
+        and "512x512" in (ic.get("sizes") or [])
+        for ic in icons
+    ):
+        errors.append("server.json icons[] must include 512x512 PNG icon matching assets/icon.png")
+
+    packages = server_cfg.get("packages") or []
+    expected_mcpb_url = (
+        f"https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp/releases/download/v{proj_version}/"
+        "b2b-domain-lead-enricher-mcp.mcpb"
+    )
+    mcpb_pkgs = [p for p in packages if isinstance(p, dict) and p.get("registryType") == "mcpb"]
+    if len(mcpb_pkgs) != 1:
+        errors.append("server.json packages[] must include exactly one mcpb package entry")
+    else:
+        pkg = mcpb_pkgs[0]
+        if pkg.get("version") != proj_version:
+            errors.append(f"server.json mcpb package version must be {proj_version!r}, got {pkg.get('version')!r}")
+        if pkg.get("identifier") != expected_mcpb_url:
+            errors.append(f"server.json mcpb package identifier must be {expected_mcpb_url!r}, got {pkg.get('identifier')!r}")
+        if pkg.get("transport") != {"type": "stdio"}:
+            errors.append("server.json mcpb package transport must be {'type': 'stdio'}")
+        pkg_sha = str(pkg.get("fileSha256") or "")
+        if not _SHA256_RE.fullmatch(pkg_sha):
+            errors.append("server.json mcpb package fileSha256 must be a 64-char lowercase hex SHA-256")
+        else:
+            try:
+                from scripts.build_mcpb import build_mcpb_bytes
+
+                _arc, _files, expected_sha = build_mcpb_bytes(root)
+                if pkg_sha != expected_sha:
+                    errors.append(
+                        f"server.json mcpb fileSha256 ({pkg_sha}) does not match deterministic build ({expected_sha})"
+                    )
+            except Exception as exc:
+                errors.append(f"Failed verifying deterministic mcpb SHA-256: {exc}")
+
     if {"type": "streamable-http", "url": EXPECTED_REMOTE_URL} not in (server_cfg.get("remotes") or []):
         errors.append("server.json missing expected remote URL")
 
@@ -199,9 +284,12 @@ def validate_publish_bundle(root: Path) -> list[str]:
         errors.append("pyproject.toml dependencies must include certifi>=2024.0.0")
 
     try:
+        from src import __version__ as src_version
         from src.mcp_server import MCP_TOOLS
         from src.tech_fingerprints import TECH_FINGERPRINT_CATALOG
 
+        if src_version != proj_version:
+            errors.append(f"src.__version__ ({src_version!r}) must match pyproject.toml ({proj_version!r})")
         if len(MCP_TOOLS) != 1 or MCP_TOOLS[0].get("name") != "enrich_b2b_domains":
             errors.append(f"MCP_TOOLS must expose exactly 1 tool 'enrich_b2b_domains', got {MCP_TOOLS!r}")
         if len(TECH_FINGERPRINT_CATALOG) < 80:
@@ -215,12 +303,13 @@ def validate_publish_bundle(root: Path) -> list[str]:
 def collect_actor_source_files(root: Path) -> list[dict[str, str]]:
     files: list[dict[str, str]] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in _IGNORED_DIR_NAMES)
+        dirnames[:] = sorted(d for d in dirnames if d not in _IGNORED_DIR_NAMES and not d.endswith(".egg-info"))
         for fname in sorted(filenames):
             if (
                 fname in _IGNORED_FILE_NAMES
                 or any(fnmatch.fnmatchcase(fname, pat) for pat in _IGNORED_FILE_NAMES if "*" in pat)
                 or fname.endswith(".pyc")
+                or fname.endswith(".mcpb")
                 or (fname.startswith("WAR_ROOM_SPEC") and fname.endswith(".md"))
             ):
                 continue
@@ -246,13 +335,24 @@ def build_ppe_pricing_info(
     for event_name, raw_cfg in ppe_manifest.items():
         if not include_synthetic_start and event_name.startswith("apify-"):
             continue
-        events[event_name] = {
+        event_entry: dict[str, Any] = {
             "eventTitle": str(raw_cfg["eventTitle"]),
             "eventDescription": str(raw_cfg["eventDescription"]),
-            "eventPriceUsd": float(raw_cfg["eventPriceUsd"]),
             "isPrimaryEvent": bool(raw_cfg.get("isPrimaryEvent", False)),
             "isOneTimeEvent": bool(raw_cfg.get("isOneTimeEvent", False)),
         }
+        has_tiered = raw_cfg.get("eventTieredPricingUsd") is not None
+        has_flat = raw_cfg.get("eventPriceUsd") is not None
+        if has_tiered and has_flat:
+            raise ValueError(f"PPE event {event_name!r} cannot specify both eventPriceUsd and eventTieredPricingUsd")
+        if has_tiered:
+            event_entry["eventTieredPricingUsd"] = {
+                str(tier): {"tieredEventPriceUsd": float(tier_cfg["tieredEventPriceUsd"])}
+                for tier, tier_cfg in raw_cfg["eventTieredPricingUsd"].items()
+            }
+        else:
+            event_entry["eventPriceUsd"] = float(raw_cfg["eventPriceUsd"])
+        events[event_name] = event_entry
     return {
         "pricingModel": "PAY_PER_EVENT",
         "apifyMarginPercentage": 0.2,

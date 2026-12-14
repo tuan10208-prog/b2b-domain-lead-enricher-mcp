@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "b2b-domain-lead-enricher-mcp"
-version = "1.0.0"
+version = "1.1.0"
 description = "Pure-HTTP B2B domain contact, GDPR-safe role email, DNS-over-HTTPS (MX/SPF/DMARC) & 150+ tech stack enricher with JSON-RPC stdio and Apify Standby MCP."
 readme = "README.md"
 requires-python = ">=3.10"

@@ -9,7 +9,20 @@
   "domain_enriched": {
     "eventTitle": "Domain enriched",
     "eventDescription": "Per domain successfully enriched from >= 1 valid HTML page or RFC 9116 security.txt alongside Plane 2 DoH verification. WAF-blocked partial_dns_only, ssrf_blocked, opted_out, invalid_domain, and dns_not_found statuses incur $0.00.",
-    "eventPriceUsd": 0.003,
+    "eventTieredPricingUsd": {
+      "FREE": {
+        "tieredEventPriceUsd": 0.003
+      },
+      "BRONZE": {
+        "tieredEventPriceUsd": 0.0025
+      },
+      "SILVER": {
+        "tieredEventPriceUsd": 0.002
+      },
+      "GOLD": {
+        "tieredEventPriceUsd": 0.0015
+      }
+    },
     "isPrimaryEvent": true,
     "isOneTimeEvent": false
   }

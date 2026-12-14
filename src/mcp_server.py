@@ -7,9 +7,16 @@ Exposes ONLY 1 tool (`enrich_b2b_domains`), capping each call at 1..5 domains an
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from typing import Any
+
+if __package__ in (None, ""):
+    _pkg_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _pkg_root not in sys.path:
+        sys.path.insert(0, _pkg_root)
+    __package__ = "src"
 
 from . import __version__
 from .doh_client import DoHClient

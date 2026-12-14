@@ -3,12 +3,32 @@
   "name": "io.github.tuan10208-prog/b2b-domain-lead-enricher-mcp",
   "title": "Website Contact, Email & Tech Stack Scraper (B2B MCP)",
   "description": "Pure-HTTP B2B domain contact, GDPR-safe role email, MX/SPF/DMARC & tech stack intelligence MCP.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "websiteUrl": "https://apify.com/aurelia-labs/b2b-domain-lead-enricher-mcp",
   "repository": {
     "url": "https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp",
     "source": "github"
   },
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/tuan10208-prog/b2b-domain-lead-enricher-mcp/main/assets/icon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp/releases/download/v1.1.0/b2b-domain-lead-enricher-mcp.mcpb",
+      "version": "1.1.0",
+      "fileSha256": "5c51ba89f50afb070e6d204f5f7c3b28a0d022b3ad1d6091ecce6c3f719ef11b",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ],
   "remotes": [
     {
       "type": "streamable-http",

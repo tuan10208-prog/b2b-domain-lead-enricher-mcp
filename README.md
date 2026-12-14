@@ -37,10 +37,13 @@ Enrich B2B company domains via **100% pure-HTTP Python** (`256MB` RAM, zero brow
 
 > **Free MIT Local Edition vs. Optional Cloud:** Local **stdio MCP** (`uvx` or `python -m src.mcp_server`) and the **local CLI** (`python -m src.main`) are **100% free and open-source under the [MIT License](https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp/blob/main/LICENSE)** with zero credits required. Hosted **Apify Store** execution ([`apify.com/aurelia-labs/b2b-domain-lead-enricher-mcp`](https://apify.com/aurelia-labs/b2b-domain-lead-enricher-mcp)) bills per event as declared in [`.actor/pay_per_event.json`](https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp/blob/main/.actor/pay_per_event.json):
 
-| Event | Price (USD) | Role | When Billed |
-|---|---:|---|---|
-| `apify-actor-start` | `$0.00005` | Platform startup (batch) | Managed automatically by Apify on batch Actor startup (never manually charged in code). |
-| `domain_enriched` | `$0.003` | **Primary Event** | Per domain successfully enriched (`status == "enriched"`) from `>= 1` valid HTML page or RFC 9116 `security.txt`. |
+| Event | Tier | Price (USD) | Role | When Billed |
+|---|---|---:|---|---|
+| `apify-actor-start` | All tiers | `$0.00005` | Platform startup (batch) | Managed automatically by Apify on batch Actor startup (never manually charged in code). |
+| `domain_enriched` | `FREE` | `$0.003` | **Primary Event** | Per domain successfully enriched (`status == "enriched"`) from `>= 1` valid HTML page or RFC 9116 `security.txt`. |
+| `domain_enriched` | `BRONZE` | `$0.0025` | **Primary Event** | Automatic 16.7% volume/tier discount for Apify Bronze subscribers. |
+| `domain_enriched` | `SILVER` | `$0.002` | **Primary Event** | Automatic 33.3% volume/tier discount for Apify Silver subscribers. |
+| `domain_enriched` | `GOLD` | `$0.0015` | **Primary Event** | Automatic 50.0% volume/tier discount for Apify Gold+ subscribers. |
 
 > **Zero-Charge Fairness:** When Plane 1 is blocked by WAF (`HTTP 403/429/timeout`) and Plane 2 DoH succeeds, the Actor returns `dnsSignals` with `status: "partial_dns_only"` and `charged: false` (`$0.00`). Likewise, `ssrf_blocked`, `opted_out`, `invalid_domain`, `dns_not_found`, and `charge_limit_reached` incur `$0.00`. In mixed batches and Standby MCP calls, `Charge-Before-Deliver` settles only `enriched` domains and redacts paid fields for any domain exceeding `ACTOR_MAX_TOTAL_CHARGE_USD`.
 
@@ -48,7 +51,15 @@ Enrich B2B company domains via **100% pure-HTTP Python** (`256MB` RAM, zero brow
 
 ## Quick Start: Local Free MCP (`stdio`), Local CLI & Remote Standby `/mcp`
 
-### 1. Local JSON-RPC 2.0 `stdio` MCP (`uvx` or `python`) - Free (MIT)
+### 1. Local JSON-RPC 2.0 `stdio` MCP (`uvx`, `.mcpb`, or `python`) - Free (MIT)
+
+Run directly from GitHub in one command with `uvx` (zero manual cloning):
+
+```bash
+uvx --from git+https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp b2b-domain-lead-enricher-mcp
+```
+
+Or install the deterministic desktop bundle (`b2b-domain-lead-enricher-mcp.mcpb`) from [GitHub Releases v1.1.0](https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp/releases/download/v1.1.0/b2b-domain-lead-enricher-mcp.mcpb), or configure `uvx` in your MCP client JSON:
 
 ```json
 {
@@ -104,3 +115,20 @@ Exposes **1 tool** (`enrich_b2b_domains`, `1..5` domains per call, `45s` budget)
   }
 }
 ```
+
+---
+
+## Open Benchmark
+
+Measured locally on `v1.1.0` (`python -m src.mcp_server` + `enrich_domains(..., max_workers=4)` over pure-HTTP + DoH with zero headless browser or proxy overhead, `includePersonalEmails=false`):
+
+- **Stdio MCP cold start (`initialize` + `tools/list`):** `0.202s`
+- **3-domain concurrent smoke wall time (`linear.app`, `posthog.com`, `fly.io`):** `3.18s`
+- **Peak OS working-set RAM (`PeakWorkingSetSize`):** `46.97 MB` (within `256 MB` Apify Standby container limit)
+- **Built-in fingerprint catalog size:** `151` rules
+
+| Domain | Status | Elapsed (s) | Pages Crawled | Role Emails | Email Provider | DMARC Policy | Tech Stack Count | `llms.txt` / `security.txt` |
+|---|---|---:|---:|---:|---|---|---:|---|
+| `linear.app` | `enriched` | `3.179` | `4` | `2` | `google_workspace` | `reject` | `15` | `true` / `true` |
+| `posthog.com` | `enriched` | `1.915` | `4` | `1` | `google_workspace` | `quarantine` | `12` | `true` / `true` |
+| `fly.io` | `enriched` | `2.721` | `4` | `2` | `google_workspace` | `quarantine` | `3` | `true` / `true` |

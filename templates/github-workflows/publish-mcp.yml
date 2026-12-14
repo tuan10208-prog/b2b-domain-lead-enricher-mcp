@@ -2,11 +2,6 @@ name: Publish to Official MCP Registry
 
 on:
   push:
-    branches:
-      - main
-    paths:
-      - server.json
-      - .github/workflows/publish-mcp.yml
     tags:
       - "v*"
   workflow_dispatch:
@@ -43,13 +38,14 @@ jobs:
           pip install -r requirements.txt pytest
           pytest -v
 
-      - name: Sync server.json version from release tag
+      - name: Sync server.json version and mcpb metadata from release tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           python - <<'PY'
           import json
           import os
           from pathlib import Path
+          from scripts.build_mcpb import build_mcpb_bytes
 
           tag_version = os.environ["GITHUB_REF"].removeprefix("refs/tags/v").strip()
           if not tag_version:
@@ -58,8 +54,17 @@ jobs:
           server_path = Path("server.json")
           data = json.loads(server_path.read_text(encoding="utf-8"))
           data["version"] = tag_version
+          _arc, _files, sha256 = build_mcpb_bytes(Path("."))
+          for pkg in data.get("packages") or []:
+              if isinstance(pkg, dict) and pkg.get("registryType") == "mcpb":
+                  pkg["version"] = tag_version
+                  pkg["identifier"] = (
+                      f"https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp/releases/download/v{tag_version}/"
+                      "b2b-domain-lead-enricher-mcp.mcpb"
+                  )
+                  pkg["fileSha256"] = sha256
           server_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-          print(f"Updated server.json version to {tag_version}")
+          print(f"Updated server.json version={tag_version}, fileSha256={sha256}")
           PY
 
       - name: Install cosign

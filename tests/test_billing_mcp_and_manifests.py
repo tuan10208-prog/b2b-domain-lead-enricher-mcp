@@ -7,19 +7,20 @@ import asyncio
 from decimal import Decimal
 import http.client
 import json
+import os
 import socket
 import subprocess
 import sys
 import threading
 import unittest
 import urllib.request
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from src import security
 from src.doh_client import DoHClient
 from src.extractor import enrich_domain
 from src.http_client import B2BHttpClient, PerHostRateLimiter
-from src.main import build_standby_http_server, run_apify_actor
+from src.main import _extract_pricing_state, build_standby_http_server, run_apify_actor
 from src.mcp_server import MCP_TOOLS, handle_mcp_request, process_line
 from src.standby_billing import BillingError, StandbyBilling, settle_mixed_results
 
@@ -378,6 +379,280 @@ class BillingMcpAndManifestsTests(unittest.TestCase):
         self.assertEqual(data["memory_mbytes"], 256)
         self.assertEqual(data["categories"], ["LEAD_GENERATION", "DEVELOPER_TOOLS", "MCP_SERVERS"])
         self.assertLessEqual(data["title_length"], 63)
+        events = data["pricing_info"]["pricingPerEvent"]["actorChargeEvents"]
+        self.assertIn("apify-actor-start", events)
+        self.assertEqual(events["apify-actor-start"]["eventPriceUsd"], 0.00005)
+        self.assertNotIn("eventPriceUsd", events["domain_enriched"])
+        self.assertEqual(
+            events["domain_enriched"]["eventTieredPricingUsd"],
+            {
+                "FREE": {"tieredEventPriceUsd": 0.003},
+                "BRONZE": {"tieredEventPriceUsd": 0.0025},
+                "SILVER": {"tieredEventPriceUsd": 0.002},
+                "GOLD": {"tieredEventPriceUsd": 0.0015},
+            },
+        )
+
+    def test_standby_billing_v2_tiered_ppe_and_instant_multi_tenant_probe(self) -> None:
+        class _TieredChargingManager:
+            def __init__(self, *, is_multi_tenant: bool = True, per_event_prices: dict | None = None) -> None:
+                self.is_multi_tenant = is_multi_tenant
+                self._tier_priced_events = {"domain_enriched"}
+                self._per_event_prices = {} if per_event_prices is None else dict(per_event_prices)
+
+            def get_pricing_info(self):
+                return {
+                    "is_pay_per_event": True,
+                    "per_event_prices": self._per_event_prices,
+                    "max_total_charge_usd": None,
+                }
+
+        class _TieredActor(_FakeActor):
+            def __init__(self, *, multi_tenant: bool = True, per_event_prices: dict | None = None) -> None:
+                super().__init__(multi_tenant=multi_tenant)
+                self.cm = _TieredChargingManager(is_multi_tenant=multi_tenant, per_event_prices=per_event_prices)
+
+        loop = asyncio.new_event_loop()
+        loop_thread = threading.Thread(target=loop.run_forever, daemon=True)
+        loop_thread.start()
+        try:
+            # 1. Direct StandbyBilling reads cm._tier_priced_events even when per_event_prices={}
+            mt_actor = _TieredActor(multi_tenant=True, per_event_prices={})
+            billing_from_cm = StandbyBilling(
+                mt_actor,
+                loop,
+                required=True,
+                configured_events=set(),
+                event_prices={},
+                max_total_charge_usd=None,
+            )
+            self.assertTrue(billing_from_cm.is_ready())
+            self.assertTrue(billing_from_cm.is_event_billable("domain_enriched"))
+
+            # 2. Explicit tier_priced_events works in multi-tenant and stays unready in single-tenant without flat price
+            st_actor = _TieredActor(multi_tenant=False, per_event_prices={})
+            st_billing = StandbyBilling(
+                st_actor,
+                loop,
+                required=True,
+                configured_events=set(),
+                event_prices={},
+                max_total_charge_usd=None,
+                tier_priced_events={"domain_enriched"},
+            )
+            self.assertFalse(st_billing.is_ready())
+
+            # 3. _extract_pricing_state detects _tier_priced_events and raw eventTieredPricingUsd payloads
+            is_ppe, cfg_events, ev_prices, _max_usd, tier_events = _extract_pricing_state(mt_actor)
+            self.assertTrue(is_ppe)
+            self.assertEqual(ev_prices, {})
+            self.assertEqual(tier_events, {"domain_enriched"})
+            self.assertIn("domain_enriched", cfg_events)
+
+            class _RawTieredActor:
+                def get_charging_manager(self):
+                    class _RawCm:
+                        is_multi_tenant = True
+
+                        def get_pricing_info(self):
+                            return {
+                                "pricingModel": "PAY_PER_EVENT",
+                                "pricingPerEvent": {
+                                    "actorChargeEvents": {
+                                        "apify-actor-start": {"eventPriceUsd": 0.00005},
+                                        "domain_enriched": {
+                                            "eventTieredPricingUsd": {"FREE": {"tieredEventPriceUsd": 0.003}}
+                                        },
+                                    }
+                                },
+                            }
+
+                    return _RawCm()
+
+            raw_ppe, raw_cfg, raw_prices, _raw_max, raw_tier = _extract_pricing_state(_RawTieredActor())
+            self.assertTrue(raw_ppe)
+            self.assertEqual(raw_prices, {"apify-actor-start": Decimal("0.00005")})
+            self.assertEqual(raw_tier, {"domain_enriched"})
+            self.assertEqual(raw_cfg, {"apify-actor-start", "domain_enriched"})
+
+            # 4. Standby server with tenancy_probe=None initializes MULTI_TENANT at t=0 and bills tiered events
+            def _ok_transport(url: str, headers: dict[str, str], timeout: float, **kwargs):
+                body = b"<html><body><a href='mailto:hello@linear.app'>Email</a></body></html>" if url.endswith("/") else b""
+                status = 200 if url.endswith("/") else 404
+                pos = 0
+
+                def _read(n: int) -> bytes:
+                    nonlocal pos
+                    c = body[pos : pos + n]
+                    pos += len(c)
+                    return c
+
+                return status, {"content-type": "text/html"}, (), _read, lambda: None
+
+            with (
+                patch.object(security, "DNS_RESOLVER", lambda h, p, f, s: [(socket.AF_INET, s, 6, "", ("93.184.216.34", p))]),
+                patch("src.main._fetch_run_tenancy", side_effect=AssertionError("must not call _fetch_run_tenancy at t=0")),
+            ):
+                srv = build_standby_http_server(
+                    mt_actor,
+                    host="127.0.0.1",
+                    port=0,
+                    client=B2BHttpClient(rate_limiter=PerHostRateLimiter(0.0), transport=_ok_transport),
+                    doh_client=DoHClient(fetcher=lambda u, t: (200, {"Status": 0, "Answer": [{"type": 15, "data": "10 aspmx.l.google.com."}]})),
+                    loop=loop,
+                )
+                port = srv.server_address[1]
+                srv_thread = threading.Thread(target=srv.serve_forever, daemon=True)
+                srv_thread.start()
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as hresp:
+                        hdata = json.loads(hresp.read().decode("utf-8"))
+                    self.assertEqual(hresp.status, 200)
+                    self.assertTrue(hdata["billing_ready"])
+                    self.assertEqual(hdata["tenancy"], "MULTI_TENANT")
+
+                    req_ok = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/mcp",
+                        data=json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": 11,
+                                "method": "tools/call",
+                                "params": {"name": "enrich_b2b_domains", "arguments": {"domains": ["linear.app"]}},
+                            }
+                        ).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "X-Actor-Request-ID": "standby-tiered-1"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req_ok, timeout=5) as okresp:
+                        okdata = json.loads(okresp.read().decode("utf-8"))
+                    self.assertFalse(okdata["result"]["isError"])
+                    inner = json.loads(okdata["result"]["content"][0]["text"])
+                    self.assertTrue(inner["results"][0]["charged"])
+                    self.assertEqual(mt_actor.charges, [("domain_enriched", 1, "standby-tiered-1")])
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+                    srv_thread.join(timeout=2.0)
+
+            # 5. Batch run with per_event_prices={"apify-actor-start": ...} and _tier_priced_events={"domain_enriched"}
+            batch_actor = _TieredActor(multi_tenant=False, per_event_prices={"apify-actor-start": Decimal("0.00005")})
+            batch_actor.batch_input = {"domains": ["linear.app"], "includePersonalEmails": False}
+            with patch.object(security, "DNS_RESOLVER", lambda h, p, f, s: [(socket.AF_INET, s, 6, "", ("93.184.216.34", p))]):
+                diag = asyncio.run(
+                    run_apify_actor(
+                        actor=batch_actor,
+                        client=B2BHttpClient(rate_limiter=PerHostRateLimiter(0.0), transport=_ok_transport),
+                        doh_client=DoHClient(fetcher=lambda u, t: (200, {"Status": 0, "Answer": [{"type": 15, "data": "10 aspmx.l.google.com."}]})),
+                    )
+                )
+            self.assertEqual(diag["totals"]["charged_count"], 1)
+            self.assertEqual(batch_actor.charges, [("domain_enriched", 1, None)])
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            loop_thread.join(timeout=2.0)
+            loop.close()
+
+    def test_deterministic_mcpb_build_allowlist_and_server_json_sha256(self) -> None:
+        import io
+        from pathlib import Path
+        import zipfile
+        from scripts.build_mcpb import FIXED_TIMESTAMP, build_mcpb_bytes
+
+        proj_root = Path(__file__).resolve().parents[1]
+        bytes_a, files_a, sha_a = build_mcpb_bytes(proj_root)
+        bytes_b, files_b, sha_b = build_mcpb_bytes(proj_root)
+        self.assertEqual(sha_a, sha_b)
+        self.assertEqual(bytes_a, bytes_b)
+        self.assertEqual(files_a, files_b)
+
+        with zipfile.ZipFile(io.BytesIO(bytes_a), "r") as zf:
+            infos = zf.infolist()
+            names = [info.filename for info in infos]
+            self.assertTrue(all(info.date_time == FIXED_TIMESTAMP for info in infos))
+            self.assertIn("manifest.json", names)
+            self.assertIn("data/domain_optout_list.txt", names)
+            self.assertIn("assets/icon.png", names)
+            self.assertIn("src/mcp_server.py", names)
+            for forbidden in (".env", "server.json", "WAR_ROOM_SPEC", ".git/", ".venv/", "tests/", "dist/"):
+                self.assertFalse(any(forbidden in n for n in names), msg=f"Unexpected {forbidden} in .mcpb: {names}")
+            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            self.assertEqual(manifest["manifest_version"], "0.4")
+            self.assertEqual(manifest["version"], "1.1.0")
+            self.assertEqual(manifest["server"]["type"], "uv")
+            self.assertEqual(manifest["server"]["entry_point"], "src/mcp_server.py")
+
+        server_cfg = json.loads((proj_root / "server.json").read_text(encoding="utf-8"))
+        self.assertEqual(server_cfg["version"], "1.1.0")
+        self.assertEqual(server_cfg["packages"][0]["registryType"], "mcpb")
+        self.assertEqual(server_cfg["packages"][0]["fileSha256"], sha_a)
+        self.assertEqual(server_cfg["icons"][0]["sizes"], ["512x512"])
+
+    def test_standby_billing_magicmock_bool_nan_and_direct_mcp_entrypoint(self) -> None:
+        from pathlib import Path
+
+        loop = asyncio.new_event_loop()
+        loop_thread = threading.Thread(target=loop.run_forever, daemon=True)
+        loop_thread.start()
+        try:
+            # 1. MagicMock actor in single-tenant mode must not short-circuit via MagicMock truthiness
+            st_mock_actor = MagicMock()
+            st_mock_actor.get_charging_manager().is_multi_tenant = False
+            st_mock_actor.get_charging_manager().get_max_total_charge_usd.return_value = Decimal("1.00")
+            st_mock_actor.get_charging_manager().calculate_total_charged_amount.return_value = Decimal("0.00")
+            st_mock_actor.charge = AsyncMock(return_value={"charged_count": 2, "event_charge_limit_reached": False})
+            st_billing = StandbyBilling(
+                st_mock_actor,
+                loop,
+                required=True,
+                configured_events={"domain_enriched"},
+                event_prices={"domain_enriched": Decimal("0.003")},
+                max_total_charge_usd=Decimal("1.00"),
+                tier_priced_events="domain_enriched",  # bare str must not split into char set
+            )
+            self.assertEqual(st_billing._tier_priced, set())
+            self.assertEqual(st_billing.charge("domain_enriched", 2, "req-mm-1"), 2)
+            st_mock_actor.charge.assert_awaited_once()
+
+            # 2. Bare MagicMock charge result in multi-tenant mode fails closed
+            mt_mock_actor = MagicMock()
+            mt_mock_actor.get_charging_manager().is_multi_tenant = True
+            mt_mock_actor.charge = AsyncMock(return_value=MagicMock())
+            mt_billing = StandbyBilling(
+                mt_mock_actor,
+                loop,
+                required=True,
+                configured_events={"domain_enriched"},
+                event_prices={"domain_enriched": Decimal("0.003")},
+                max_total_charge_usd=None,
+            )
+            with self.assertRaises(BillingError):
+                mt_billing.charge("domain_enriched", 1, "req-mm-2")
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            loop_thread.join(timeout=2.0)
+            loop.close()
+
+        # 3. ACTOR_MAX_TOTAL_CHARGE_USD=NaN must not crash _extract_pricing_state
+        with patch.dict(os.environ, {"ACTOR_MAX_TOTAL_CHARGE_USD": "NaN"}):
+            is_ppe, _cfg, _prices, max_usd, _tier = _extract_pricing_state(_FakeActor(multi_tenant=True))
+        self.assertTrue(is_ppe)
+        self.assertIsNone(max_usd)
+
+        # 4. Direct execution of src/mcp_server.py succeeds cleanly
+        proj_root = Path(__file__).resolve().parents[1]
+        proc = subprocess.run(
+            [sys.executable, str(proj_root / "src" / "mcp_server.py")],
+            input='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}\n',
+            cwd=str(proj_root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        init_resp = json.loads(proc.stdout.strip())
+        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.1.0")
 
 
 if __name__ == "__main__":
