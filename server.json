@@ -23,7 +23,7 @@
       "registryType": "mcpb",
       "identifier": "https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp/releases/download/v1.1.0/b2b-domain-lead-enricher-mcp.mcpb",
       "version": "1.1.0",
-      "fileSha256": "5c51ba89f50afb070e6d204f5f7c3b28a0d022b3ad1d6091ecce6c3f719ef11b",
+      "fileSha256": "e01e320d7e98ffa21ea5ab8355562b8624723ce83e2d9455d9704a7419cb693a",
       "transport": {
         "type": "stdio"
       }

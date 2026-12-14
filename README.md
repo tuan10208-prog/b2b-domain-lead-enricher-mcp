@@ -118,6 +118,16 @@ Exposes **1 tool** (`enrich_b2b_domains`, `1..5` domains per call, `45s` budget)
 
 ---
 
+## Ready-to-Import n8n Automation Template
+
+Enrich inbound lead domains into CRM-ready records in 60 seconds with [`n8n_workflows/b2b_domain_lead_enrichment_crm.json`](https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp/blob/main/n8n_workflows/b2b_domain_lead_enrichment_crm.json):
+
+1. Open [Website Contact, Email & Tech Stack Scraper (B2B MCP) on Apify Store](https://apify.com/aurelia-labs/b2b-domain-lead-enricher-mcp) and copy your API token (**Apify includes `$5/mo` in free platform credits** - over 1,600 enriched B2B domains/month at `$0.003`/domain on the Free tier, with `$0.00` charged on WAF-blocked DNS-only fallbacks).
+2. In **n8n**, click **Workflows -> Import from File** and upload [`b2b_domain_lead_enrichment_crm.json`](https://github.com/tuan10208-prog/b2b-domain-lead-enricher-mcp/blob/main/n8n_workflows/b2b_domain_lead_enrichment_crm.json).
+3. Set `APIFY_API_TOKEN` and `HUBSPOT_WEBHOOK_URL` (or enable the optional Google Sheets node with `GOOGLE_SHEET_ID`), then trigger manually or via `POST` webhook with `{"domains": ["linear.app", "posthog.com"]}` to route verified role emails, DMARC/MX provider, 150+ tech stack tags, and ATS hiring signals straight into HubSpot or Google Sheets.
+
+---
+
 ## Open Benchmark
 
 Measured locally on `v1.1.0` (`python -m src.mcp_server` + `enrich_domains(..., max_workers=4)` over pure-HTTP + DoH with zero headless browser or proxy overhead, `includePersonalEmails=false`):
