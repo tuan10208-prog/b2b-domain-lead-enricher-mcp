@@ -1,0 +1,191 @@
+{
+  "actorSpecification": 1,
+  "fields": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "domain": {
+        "type": "string",
+        "title": "Domain",
+        "description": "Canonical tenant domain."
+      },
+      "inputDomain": {
+        "type": "string",
+        "title": "Input Domain",
+        "description": "Original input domain or URL supplied by the caller."
+      },
+      "finalUrl": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "title": "Website",
+        "description": "Final resolved landing page URL."
+      },
+      "status": {
+        "type": "string",
+        "title": "Status",
+        "description": "Enrichment status (enriched, partial_dns_only, ssrf_blocked, opted_out, invalid_domain, dns_not_found, charge_limit_reached)."
+      },
+      "charged": {
+        "type": "boolean",
+        "title": "Charged",
+        "description": "Whether a paid domain_enriched event was billed for this record."
+      },
+      "charge_limit_reached": {
+        "type": "boolean",
+        "title": "Charge Limit Reached",
+        "description": "Whether enrichment fields were redacted due to max_total_charge_usd cap."
+      },
+      "companyName": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "title": "Company Name",
+        "description": "Company name extracted from JSON-LD or page title."
+      },
+      "roleEmails": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "title": "Role Emails",
+        "description": "GDPR-safe role/departmental email addresses discovered on public pages."
+      },
+      "personalEmails": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "title": "Personal Emails",
+        "description": "Publicly published personal emails (empty unless includePersonalEmails=true)."
+      },
+      "redactedPersonalEmailCount": {
+        "type": "integer",
+        "title": "Redacted Personal Emails",
+        "description": "Count of personal emails withheld under default GDPR mode."
+      },
+      "phones": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "title": "Phones",
+        "description": "Normalized phone numbers extracted from tel: links and text."
+      },
+      "socialLinks": {
+        "type": "object",
+        "title": "Social Links",
+        "description": "Verified company social profile URLs grouped by platform."
+      },
+      "techStack": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "title": "Tech Stack",
+        "description": "Detected web, analytics, SaaS, and infrastructure technologies."
+      },
+      "dnsSignals": {
+        "type": "object",
+        "title": "DNS Signals",
+        "description": "DNS-over-HTTPS MX, SPF, DMARC, and email provider authority signals."
+      },
+      "buyingSignals": {
+        "type": "object",
+        "title": "Buying Signals",
+        "description": "Detected hiring ATS, Shopify storefront, llms.txt, security.txt, and email auth signals."
+      },
+      "pagesCrawled": {
+        "type": "integer",
+        "title": "Pages Crawled",
+        "description": "Number of public pages successfully read for this domain."
+      },
+      "crawledUrls": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "title": "Crawled URLs",
+        "description": "Public URLs fetched during enrichment."
+      },
+      "robotsSkippedUrls": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "title": "Robots Skipped URLs",
+        "description": "Subpaths skipped due to robots.txt rules."
+      },
+      "elapsedSecs": {
+        "type": "number",
+        "title": "Elapsed Seconds",
+        "description": "Per-domain enrichment runtime in seconds."
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "title": "Error",
+        "description": "Diagnostic error message when domain could not be enriched."
+      }
+    },
+    "additionalProperties": true
+  },
+  "views": {
+    "overview": {
+      "title": "Overview",
+      "transformation": {
+        "fields": [
+          "domain",
+          "companyName",
+          "status",
+          "finalUrl",
+          "roleEmails",
+          "phones",
+          "techStack",
+          "charged"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "domain": {
+            "label": "Domain",
+            "format": "text"
+          },
+          "companyName": {
+            "label": "Company",
+            "format": "text"
+          },
+          "status": {
+            "label": "Status",
+            "format": "text"
+          },
+          "finalUrl": {
+            "label": "Website",
+            "format": "link"
+          },
+          "roleEmails": {
+            "label": "Role Emails",
+            "format": "array"
+          },
+          "phones": {
+            "label": "Phones",
+            "format": "array"
+          },
+          "techStack": {
+            "label": "Tech Stack",
+            "format": "array"
+          },
+          "charged": {
+            "label": "Charged",
+            "format": "boolean"
+          }
+        }
+      }
+    }
+  }
+}
